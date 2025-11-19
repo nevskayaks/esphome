@@ -2,7 +2,7 @@
 #include <sstream>
 #include <vector>
 #include <cstring>
-#ifdef MBEDTLS_AES_ALT
+#ifdef USE_ESP32
 #include "mbedtls/aes.h"
 #else
 #include <CommonCrypto/CommonCrypto.h>
@@ -82,7 +82,7 @@ std::vector<uint8_t> sign(const std::vector<uint8_t> &frame, const uint8_t *seq)
   std::vector<uint8_t> frame_data(frame.begin() + CMD_OFFSET, frame.begin() + CMD_OFFSET + 7);
   std::vector<uint8_t> aes_iv = constructInitialValue(frame_data, seq);
 
-#ifdef MBEDTLS_AES_ALT
+#ifdef USE_ESP32
   std::vector<uint8_t> dataOut(16);
   mbedtls_aes_context aes_ctx;
   mbedtls_aes_init(&aes_ctx);
@@ -110,7 +110,7 @@ std::vector<uint8_t> sign_key(const uint8_t *address) {
   }
   aes_iv[15] = address[0];
 
-#ifdef MBEDTLS_AES_ALT
+#ifdef USE_ESP32
   std::vector<uint8_t> dataOut(16);
   mbedtls_aes_context aes_ctx;
   mbedtls_aes_init(&aes_ctx);

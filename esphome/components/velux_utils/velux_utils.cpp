@@ -2,9 +2,13 @@
 #include <sstream>
 #include <vector>
 #include <cstring>
+#ifdef MBEDTLS_AES_ALT
+#include "mbedtls/aes.h"
+#else
 #include <CommonCrypto/CommonCrypto.h>
 #include <CommonCrypto/CommonHMAC.h>
 #include <CommonCrypto/CommonDigest.h>
+#endif
 
 namespace esphome {
 namespace velux {
@@ -14,7 +18,7 @@ namespace velux {
 
 constexpr size_t HEADER_LEN = 9;
 constexpr size_t P0X00_14_LEN = 14;
-constexpr size_t P0X30_LEN = 20;
+constexpr size_t P0X30_LEN = 20;  // 16 enc_key + 1 man_id + 1 data + 2 sequence
 
 constexpr size_t CMD_OFFSET = 8;
 
@@ -78,12 +82,19 @@ std::vector<uint8_t> sign(const std::vector<uint8_t> &frame, const uint8_t *seq)
   std::vector<uint8_t> frame_data(frame.begin() + CMD_OFFSET, frame.begin() + CMD_OFFSET + 7);
   std::vector<uint8_t> aes_iv = constructInitialValue(frame_data, seq);
 
+#ifdef MBEDTLS_AES_ALT
+  std::vector<uint8_t> dataOut(16);
+  mbedtls_aes_context aes_ctx;
+  mbedtls_aes_init(&aes_ctx);
+  mbedtls_aes_setkey_enc(&aes_ctx, aes_key.data(), 128);
+  mbedtls_aes_crypt_ecb(&aes_ctx, MBEDTLS_AES_ENCRYPT, aes_iv.data(), dataOut.data());
+  mbedtls_aes_free(&aes_ctx);
+#else
   std::vector<uint8_t> dataOut(kCCBlockSizeAES128);
-
   size_t output_size = 0;
   CCCrypt(kCCEncrypt, kCCAlgorithmAES128, kCCOptionECBMode, aes_key.data(), aes_key.size(), nullptr, aes_iv.data(),
           aes_iv.size(), dataOut.data(), dataOut.size(), &output_size);
-
+#endif
   return std::vector(dataOut.begin(), dataOut.begin() + 6);
 }
 
@@ -99,6 +110,17 @@ std::vector<uint8_t> sign_key(const uint8_t *address) {
   }
   aes_iv[15] = address[0];
 
+#ifdef MBEDTLS_AES_ALT
+  std::vector<uint8_t> dataOut(16);
+  mbedtls_aes_context aes_ctx;
+  mbedtls_aes_init(&aes_ctx);
+  mbedtls_aes_setkey_enc(&aes_ctx, aes_key.data(), 128);
+  size_t iv_offset = 0;
+  mbedtls_aes_crypt_cfb128(&aes_ctx, MBEDTLS_AES_ENCRYPT, key.size(), &iv_offset, aes_iv.data(), key.data(),
+                           dataOut.data());
+  mbedtls_aes_free(&aes_ctx);
+  return dataOut;
+#else
   std::vector<uint8_t> dataOut(16);
   size_t output_size = 0;
 
@@ -120,6 +142,7 @@ std::vector<uint8_t> sign_key(const uint8_t *address) {
   CCCryptorRelease(cryptor_ref);
 
   return std::vector(dataOut.begin(), dataOut.begin() + output_size);
+#endif
 }
 
 std::vector<uint8_t> _move(uint8_t param, const uint8_t *seq) {

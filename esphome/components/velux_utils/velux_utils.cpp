@@ -1,5 +1,6 @@
 #include "velux_utils.h"
 #include <sstream>
+#include <vector>
 #include <cstring>
 #include <CommonCrypto/CommonCrypto.h>
 #include <CommonCrypto/CommonHMAC.h>
@@ -11,6 +12,15 @@ namespace velux {
 #define KEY "7ced5fd96eba100c06f0b680867dc01a"
 #define TRANSFER_KEY "34c3466ed88f4e8e16aa473949884373"
 
+constexpr size_t HEADER_LEN = 9;
+constexpr size_t P0X00_14_LEN = 14;
+constexpr size_t P0X30_LEN = 20;
+
+constexpr size_t CMD_OFFSET = 8;
+
+address SRC_ADDRESS = {0x13, 0x50, 0xBB};
+address DST_ADDRESS = {0x00, 0x00, 0x3F};
+
 std::vector<uint8_t> hex_to_bytes(const std::string &hex_string) {
   std::vector<uint8_t> bytes;
   bytes.reserve(hex_string.length() / 2);
@@ -21,13 +31,6 @@ std::vector<uint8_t> hex_to_bytes(const std::string &hex_string) {
     bytes.push_back(static_cast<uint8_t>(byte_val));
   }
   return bytes;
-}
-
-Payload create_packet() {
-  Payload p = {.packet = {.header = {
-                              .CtrlByte1 = 0xe0u | (sizeof(_header) - 1), .CtrlByte2 = 0x20u /* LPM=1 */
-                          }}};
-  return p;
 }
 
 std::tuple<uint8_t, uint8_t> computeChecksum(uint8_t frame_byte, uint8_t chksum1, uint8_t chksum2) {
@@ -69,22 +72,17 @@ std::string bytes_to_hex(const uint8_t *bytes, size_t len) {
   return hex_str;
 }
 
-std::vector<uint8_t> sign(Payload &p, const uint8_t *seq) {
+std::vector<uint8_t> sign(const std::vector<uint8_t> &frame, const uint8_t *seq) {
   std::vector<uint8_t> aes_key = hex_to_bytes(KEY);
 
-  std::vector<uint8_t> frame_data = std::vector(&p.packet.header.cmd, &p.packet.header.cmd + 6 + 1);
+  std::vector<uint8_t> frame_data(frame.begin() + CMD_OFFSET, frame.begin() + CMD_OFFSET + 7);
   std::vector<uint8_t> aes_iv = constructInitialValue(frame_data, seq);
-  printf("frame_data:\n%s\n%s\n%s\n", bytes_to_hex(frame_data.data(), frame_data.size()).c_str(),
-         bytes_to_hex(aes_iv.data(), aes_iv.size()).c_str(), bytes_to_hex(aes_key.data(), aes_key.size()).c_str());
 
   std::vector<uint8_t> dataOut(kCCBlockSizeAES128);
 
   size_t output_size = 0;
   CCCrypt(kCCEncrypt, kCCAlgorithmAES128, kCCOptionECBMode, aes_key.data(), aes_key.size(), nullptr, aes_iv.data(),
           aes_iv.size(), dataOut.data(), dataOut.size(), &output_size);
-
-  // CCHmac(kCCHmacAlgSHA1, aes_key.data(), aes_key.size(), aes_iv.data(), aes_iv.size(), dataOut.data());
-  printf("hmac:%s\n", bytes_to_hex(dataOut.data(), dataOut.size()).c_str());
 
   return std::vector(dataOut.begin(), dataOut.begin() + 6);
 }
@@ -124,51 +122,57 @@ std::vector<uint8_t> sign_key(const uint8_t *address) {
   return std::vector(dataOut.begin(), dataOut.begin() + output_size);
 }
 
-Payload _move(uint8_t param, const uint8_t *seq) {
-  Payload p = create_packet();
-  p.packet.header.CtrlByte1 += sizeof(_p0x00_14);
-  p.packet.header.cmd = 0x00;
-  address src = {0x13, 0x50, 0xBB};
-  address dst = {0x00, 0x00, 0x3F};
-  std::memcpy(p.packet.header.target, dst, sizeof(dst));
-  std::memcpy(p.packet.header.source, src, sizeof(src));
-  p.packet.msg.p0x00_14 = {/*origin = */ 0x01,
-                           /* acei = */ 0x43,
-                           //  /* acei = */ 0x61,
-                           /* main = */ {param, 0x00},
-                           /* fp1 = */ 0x00,
-                           /* fp2 = */ 0x00,
-                           /* sequence = */ {seq[0], seq[1]}};
-  auto hmac = sign(p, seq);
-  std::memcpy(p.packet.msg.p0x00_14.hmac, hmac.data(), sizeof(p.packet.msg.p0x00_14.hmac));
-  return p;
+std::vector<uint8_t> _move(uint8_t param, const uint8_t *seq) {
+  std::vector<uint8_t> frame;
+  frame.reserve(HEADER_LEN + P0X00_14_LEN);
+
+  // Header
+  frame.push_back(0xe0u | (HEADER_LEN + P0X00_14_LEN - 1));  // CtrlByte1
+  frame.push_back(0x20u);                                    // CtrlByte2
+  frame.insert(frame.end(), DST_ADDRESS, DST_ADDRESS + 3);
+  frame.insert(frame.end(), SRC_ADDRESS, SRC_ADDRESS + 3);
+  frame.push_back(0x00);  // cmd
+
+  // Message
+  frame.push_back(0x01);    // origin
+  frame.push_back(0x43);    // acei
+  frame.push_back(param);   // main[0]
+  frame.push_back(0x00);    // main[1]
+  frame.push_back(0x00);    // fp1
+  frame.push_back(0x00);    // fp2
+  frame.push_back(seq[0]);  // sequence[0]
+  frame.push_back(seq[1]);  // sequence[1]
+
+  auto hmac = sign(frame, seq);
+  frame.insert(frame.end(), hmac.begin(), hmac.end());
+
+  return frame;
 }
 
-Payload add(const uint8_t *seq) {
-  Payload p = create_packet();
-  p.packet.header.CtrlByte1 += sizeof(_p0x30);
-  p.packet.header.cmd = 0x30;
-  address src = {0x13, 0x50, 0xBB};
-  address dst = {0x00, 0x00, 0x3F};
-  // TODO: do we need it?
-  std::memcpy(p.packet.header.target, dst, sizeof(dst));
-  std::memcpy(p.packet.header.source, src, sizeof(src));
-  p.packet.msg.p0x30 = {.man_id = 0x01, .data = 0x01, .sequence = {seq[0], seq[1]}};
+std::vector<uint8_t> add(const uint8_t *seq) {
+  std::vector<uint8_t> frame;
+  frame.reserve(HEADER_LEN + P0X30_LEN);
 
-  auto enc_key = sign_key(src);
-  std::memcpy(p.packet.msg.p0x30.enc_key, enc_key.data(), sizeof(p.packet.msg.p0x30.enc_key));
-  return p;
+  // Header
+  frame.push_back(0xe0u | (HEADER_LEN + P0X30_LEN - 1));  // CtrlByte1
+  frame.push_back(0x20u);                                 // CtrlByte2
+  frame.insert(frame.end(), DST_ADDRESS, DST_ADDRESS + 3);
+  frame.insert(frame.end(), SRC_ADDRESS, SRC_ADDRESS + 3);
+  frame.push_back(0x30);  // cmd
+
+  // Message
+  auto enc_key = sign_key(SRC_ADDRESS);
+  frame.insert(frame.end(), enc_key.begin(), enc_key.end());
+  frame.push_back(0x01);    // man_id
+  frame.push_back(0x01);    // data
+  frame.push_back(seq[0]);  // sequence[0]
+  frame.push_back(seq[1]);  // sequence[1]
+
+  return frame;
 }
 
-Payload down(const uint8_t *seq) { return _move(0xc8, seq); }
+std::vector<uint8_t> down(const uint8_t *seq) { return _move(0xc8, seq); }
 
-Payload up(const uint8_t *seq) { return _move(0x00, seq); }
-
-std::vector<uint8_t> encode(const Payload &payload) {
-  // Add 1 for CtrlByte1 which is not counted in the length.
-  uint8_t len = (payload.packet.header.CtrlByte1 & 0x1F) + 1;
-  // sizeof(_header) - 1 + sizeof(msg);
-  return std::vector<uint8_t>(payload.buffer, payload.buffer + len);
-}
+std::vector<uint8_t> up(const uint8_t *seq) { return _move(0x00, seq); }
 }  // namespace velux
 }  // namespace esphome

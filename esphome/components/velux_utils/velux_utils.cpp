@@ -2,7 +2,10 @@
 #include <sstream>
 #include <vector>
 #include <cstring>
+#include "esphome/core/log.h"
+
 #ifdef USE_ESP32
+#define MBEDTLS_CONFIG_FILE "mbedtls/esp_config.h"
 #include "mbedtls/aes.h"
 #else
 #include <CommonCrypto/CommonCrypto.h>
@@ -13,7 +16,7 @@
 namespace esphome {
 namespace velux {
 
-#define KEY "7ced5fd96eba100c06f0b680867dc01a"
+#define KEY "7CED5FD96EBA100C06F0B680867DC01A"
 #define TRANSFER_KEY "34c3466ed88f4e8e16aa473949884373"
 
 constexpr size_t HEADER_LEN = 9;
@@ -145,7 +148,7 @@ std::vector<uint8_t> sign_key(const uint8_t *address) {
 #endif
 }
 
-std::vector<uint8_t> _move(uint8_t param, const uint8_t *seq) {
+std::vector<uint8_t> _move(uint8_t param, const uint8_t *seq, const uint32_t src) {
   std::vector<uint8_t> frame;
   frame.reserve(HEADER_LEN + P0X00_14_LEN);
 
@@ -153,8 +156,10 @@ std::vector<uint8_t> _move(uint8_t param, const uint8_t *seq) {
   frame.push_back(0xe0u | (HEADER_LEN + P0X00_14_LEN - 1));  // CtrlByte1
   frame.push_back(0x20u);                                    // CtrlByte2
   frame.insert(frame.end(), DST_ADDRESS, DST_ADDRESS + 3);
-  frame.insert(frame.end(), SRC_ADDRESS, SRC_ADDRESS + 3);
-  frame.push_back(0x00);  // cmd
+  frame.push_back(src >> 16 & 0xff);  // src address[2]
+  frame.push_back(src >> 8 & 0xff);   // src address[1]
+  frame.push_back(src & 0xff);        // src address[0]
+  frame.push_back(0x00);              // cmd
 
   // Message
   frame.push_back(0x01);    // origin
@@ -172,19 +177,20 @@ std::vector<uint8_t> _move(uint8_t param, const uint8_t *seq) {
   return frame;
 }
 
-std::vector<uint8_t> add(const uint8_t *seq) {
+std::vector<uint8_t> add(const uint8_t *seq, const uint32_t src) {
   std::vector<uint8_t> frame;
   frame.reserve(HEADER_LEN + P0X30_LEN);
+  address src_address = {src >> 16 & 0xff, src >> 8 & 0xff, src & 0xff};
 
   // Header
   frame.push_back(0xe0u | (HEADER_LEN + P0X30_LEN - 1));  // CtrlByte1
   frame.push_back(0x20u);                                 // CtrlByte2
   frame.insert(frame.end(), DST_ADDRESS, DST_ADDRESS + 3);
-  frame.insert(frame.end(), SRC_ADDRESS, SRC_ADDRESS + 3);
+  frame.insert(frame.end(), src_address, src_address + 3);
   frame.push_back(0x30);  // cmd
 
   // Message
-  auto enc_key = sign_key(SRC_ADDRESS);
+  auto enc_key = sign_key(src_address);
   frame.insert(frame.end(), enc_key.begin(), enc_key.end());
   frame.push_back(0x01);    // man_id
   frame.push_back(0x01);    // data
@@ -194,8 +200,9 @@ std::vector<uint8_t> add(const uint8_t *seq) {
   return frame;
 }
 
-std::vector<uint8_t> down(const uint8_t *seq) { return _move(0xc8, seq); }
+std::vector<uint8_t> down(const uint8_t *seq, const uint32_t src) { return _move(0xc8, seq, src); }
 
-std::vector<uint8_t> up(const uint8_t *seq) { return _move(0x00, seq); }
+std::vector<uint8_t> up(const uint8_t *seq, const uint32_t src) { return _move(0x00, seq, src); }
+
 }  // namespace velux
 }  // namespace esphome

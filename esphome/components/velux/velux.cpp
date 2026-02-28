@@ -16,13 +16,12 @@ void Velux::dump_config() { ESP_LOGCONFIG(TAG, "Velux:"); }
 
 void Velux::send(const std::vector<uint8_t> &data) {
   ESP_LOGD(TAG, "Sending Velux frame: %s", format_hex_pretty(data).c_str());
-  // TODO: actually send data
-}
-
-void Velux::get_next_sequence_number(uint8_t *seq) {
-  this->sequence_number_++;
-  seq[0] = (this->sequence_number_ >> 8) & 0xFF;
-  seq[1] = this->sequence_number_ & 0xFF;
+  if (this->sx127x_ == nullptr) {
+    ESP_LOGE(TAG, "sx127x component not configured!");
+    return;
+  }
+  this->sx127x_->set_mode_tx();
+  this->sx127x_->transmit_packet(data);
 }
 
 }  // namespace velux

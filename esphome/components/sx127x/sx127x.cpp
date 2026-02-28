@@ -186,7 +186,7 @@ void SX127x::configure_fsk_ook_() {
   } else {
     this->write_register_(REG_PREAMBLE_DETECT, PREAMBLE_DETECTOR_OFF);
   }
-  this->write_register_(REG_PREAMBLE_SIZE_MSB, this->preamble_size_ >> 16);
+  this->write_register_(REG_PREAMBLE_SIZE_MSB, this->preamble_size_ >> 8);
   this->write_register_(REG_PREAMBLE_SIZE_LSB, this->preamble_size_ & 0xFF);
 
   // config sync generation and setup ook threshold
@@ -197,6 +197,34 @@ void SX127x::configure_fsk_ook_() {
   // set rx floor
   this->write_register_(REG_OOK_FIX, 256 + int(this->rx_floor_ * 2.0));
   this->write_register_(REG_RSSI_THRESH, std::abs(int(this->rx_floor_ * 2.0)));
+
+  this->write_register_(0x27U, 0x51U);
+  this->write_register_(0x31U, 0x70U);
+}
+
+void SX127x::writeExtraRegisters() {
+  // patch random registers to match iohome
+  this->write_register_(0x08U, 0xcdU);
+  this->write_register_(0x0aU, 0x0eU);
+  this->write_register_(0x0bU, 0x3bU);
+  this->write_register_(0x0cU, 0x23U);
+  this->write_register_(0x0dU, 0x9eU);
+
+  this->write_register_(0x10U, 0xffU);
+  this->write_register_(0x13U, 0x01U);
+  this->write_register_(0x15U, 0x0cU);
+
+  this->write_register_(0x25U, 0x07U);
+  this->write_register_(0x24U, 0x07U);
+  this->write_register_(0x26U, 0x80U);  // WRITE?
+  this->write_register_(0x27U, 0x52U);
+
+  this->write_register_(0x32U, 0xffU);
+  this->write_register_(0x3bU, 0x17U);
+
+  this->write_register_(0x40U, 0x1dU);
+  this->write_register_(0x41U, 0xe1U);
+  this->write_register_(0x4dU, 0x87U);
 }
 
 void SX127x::configure_lora_() {
@@ -272,8 +300,14 @@ SX127xError SX127x::transmit_packet(const std::vector<uint8_t> &packet) {
     this->set_mode_tx();
   } else {
     this->set_mode_standby();
+
+    // TODO: do we need this?
+    this->write_register_(0x3EU, 0x00U);
+    this->write_register_(0x3FU, 0x00U);
+
     if (this->payload_length_ == 0) {
-      this->write_register_(REG_FIFO, packet.size());
+      // TODO: can we uncomment?
+      // this->write_register_(REG_FIFO, packet.size());
     }
     this->write_fifo_(packet);
     this->set_mode_tx();
@@ -294,6 +328,15 @@ SX127xError SX127x::transmit_packet(const std::vector<uint8_t> &packet) {
     this->set_mode_sleep();
   }
   return ret;
+}
+
+void SX127x::dumpRegs() {
+  this->enable();
+  this->write_byte(0x1U);
+  uint8_t res[126] = {};
+  read_array(res + 1, 125);
+  this->disable();
+  printf("REGS: %s", format_hex_pretty(res, 126).c_str());
 }
 
 void SX127x::call_listeners_(const std::vector<uint8_t> &packet, float rssi, float snr) {
@@ -328,9 +371,11 @@ void SX127x::loop() {
   } else if (this->packet_mode_) {
     uint8_t payload_length = this->payload_length_;
     if (payload_length == 0) {
-      payload_length = this->read_register_(REG_FIFO);
+      // IOHomecontrol frames only use lower 5 bits for length.
+      payload_length = this->read_register_(REG_FIFO) & 0x1FU;
     }
     this->packet_.resize(payload_length);
+    // FIXME: we loose the size byte here.
     this->read_fifo_(this->packet_);
     this->call_listeners_(this->packet_, 0.0f, 0.0f);
   }

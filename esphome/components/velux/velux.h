@@ -6,6 +6,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
+#include "esphome/components/sx127x/sx127x.h"
 
 namespace esphome {
 namespace velux {
@@ -18,10 +19,10 @@ class Velux : public Component {
   void dump_config() override;
 
   void send(const std::vector<uint8_t> &data);
-  void get_next_sequence_number(uint8_t *seq);
+  void set_sx127x(sx127x::SX127x *sx127x) { this->sx127x_ = sx127x; }
 
  private:
-  uint16_t sequence_number_{0};
+  sx127x::SX127x *sx127x_{nullptr};
 };
 
 }  // namespace velux
